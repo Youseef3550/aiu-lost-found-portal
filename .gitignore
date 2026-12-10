@@ -1,0 +1,7 @@
+.env
+data/
+*.pem
+.aws-resources.env
+__pycache__/
+*.pyc
+evidence/*.zip

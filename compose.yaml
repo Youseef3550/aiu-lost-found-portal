@@ -1,0 +1,53 @@
+name: lostfound
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      # Subdirectory, because a freshly formatted EBS volume contains lost+found,
+      # and initdb refuses to run in a non-empty directory.
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      # Bind mount: database files live on the host path (the EBS volume on EC2).
+      - ${DB_DATA_DIR:-./data/postgres}:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks: [backend]
+    # NO "ports:" section on purpose: PostgreSQL is reachable only on the Compose network.
+
+  web:
+    build: .
+    image: lostfound-web:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy   # health-based startup
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      STAFF_PASSWORD: ${STAFF_PASSWORD:?set STAFF_PASSWORD in .env}
+      S3_BUCKET: ${S3_BUCKET:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      PRESIGN_EXPIRY: ${PRESIGN_EXPIRY:-300}
+    ports:
+      - "8000:8000"
+    volumes:
+      - uploads:/app/uploads         # only used when S3_BUCKET is empty (local dev)
+    networks: [backend]
+
+networks:
+  backend:
+
+volumes:
+  uploads:

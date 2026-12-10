@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Lost &amp; Found{% endblock %} – AIU</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="{{ url_for('index') }}">AIU Lost &amp; Found</a>
+    <nav>
+      <a href="{{ url_for('index') }}">Search reports</a>
+      <a class="primary" href="{{ url_for('report') }}">Report an item</a>
+      {% if is_staff %}
+        <form method="post" action="{{ url_for('logout') }}"><button class="link">Sign out</button></form>
+      {% else %}
+        <a href="{{ url_for('login') }}">Staff sign-in</a>
+      {% endif %}
+    </nav>
+  </header>
+  <main>
+    {% for category, message in get_flashed_messages(with_categories=true) %}
+      <p class="flash {{ category }}" role="status">{{ message }}</p>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

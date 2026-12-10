@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Lost something on campus?</h1>
+<p class="lede">Search what has been reported, or add your own report so security can match it.</p>
+
+<form class="filters" method="get">
+  <input type="search" name="q" value="{{ filters.q }}" placeholder="Keyword, e.g. blue charger" aria-label="Keyword">
+  <select name="category" aria-label="Category">
+    <option value="">Any category</option>
+    {% for c in CATEGORIES %}<option {{ 'selected' if filters.category == c }}>{{ c }}</option>{% endfor %}
+  </select>
+  <select name="building" aria-label="Building">
+    <option value="">Any building</option>
+    {% for b in BUILDINGS %}<option {{ 'selected' if filters.building == b }}>{{ b }}</option>{% endfor %}
+  </select>
+  <select name="status" aria-label="Status">
+    <option value="">Any status</option>
+    {% for s in STATUSES %}<option {{ 'selected' if filters.status == s }}>{{ s }}</option>{% endfor %}
+  </select>
+  <button>Search</button>
+</form>
+
+{% if items %}
+<ul class="items">
+  {% for item in items %}
+  <li class="item s-{{ item.status }}">
+    <a href="{{ url_for('item_detail', item_id=item.id) }}">
+      {% if item.photo_url %}<img src="{{ item.photo_url }}" alt="" loading="lazy">{% else %}<span class="noimg"></span>{% endif %}
+      <span class="body">
+        <strong>{{ item.title }}</strong>
+        <span class="meta">{{ item.category }}, {{ item.building }}, {{ item.created_at.strftime('%d %b %Y') }}</span>
+      </span>
+      <span class="badge">{{ item.status }}</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="empty">No reports match. Try fewer filters, or <a href="{{ url_for('report') }}">report the item yourself</a>.</p>
+{% endif %}
+{% endblock %}

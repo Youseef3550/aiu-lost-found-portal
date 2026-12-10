@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+data/
+docs/
+scripts/
+tests/
+docker/
+evidence/
+*.md
+**/__pycache__/
+*.pyc
+*.pem
+.aws-resources.env

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ item.title }}{% endblock %}
+{% block content %}
+<article class="detail s-{{ item.status }}">
+  <p><a href="{{ url_for('index') }}">Back to search</a></p>
+  <h1>{{ item.title }} <span class="badge">{{ item.status }}</span></h1>
+  {% if item.photo_url %}<img class="photo" src="{{ item.photo_url }}" alt="Photo of {{ item.title }}">{% endif %}
+  <dl>
+    <dt>Category</dt><dd>{{ item.category }}</dd>
+    <dt>Building</dt><dd>{{ item.building }}</dd>
+    <dt>Reported</dt><dd>{{ item.created_at.strftime('%d %b %Y, %H:%M') }}</dd>
+    <dt>Last update</dt><dd>{{ item.updated_at.strftime('%d %b %Y, %H:%M') }}</dd>
+    <dt>Contact</dt><dd>{{ item.contact }}</dd>
+    {% if item.claimed_by %}<dt>Claimed by</dt><dd>{{ item.claimed_by }}</dd>{% endif %}
+  </dl>
+  {% if item.description %}<p class="desc">{{ item.description }}</p>{% endif %}
+
+  {% if is_staff %}
+  <form class="stack staff" method="post" action="{{ url_for('update_status', item_id=item.id) }}">
+    <h2>Update status</h2>
+    <div class="row">
+      <label>Status
+        <select name="status">{% for s in STATUSES %}<option {{ 'selected' if item.status == s }}>{{ s }}</option>{% endfor %}</select>
+      </label>
+      <label>Claimed by (name or ID)
+        <input name="claimed_by" maxlength="120" value="{{ item.claimed_by or '' }}">
+      </label>
+    </div>
+    <button>Save status</button>
+  </form>
+  {% endif %}
+</article>
+{% endblock %}
