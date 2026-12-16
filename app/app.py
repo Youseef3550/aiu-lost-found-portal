@@ -7,6 +7,7 @@ Storage design
   * Local dev     -> if S3_BUCKET is empty, photos go to a Docker volume instead,
                      so the stack runs on a laptop without any AWS account.
 """
+import hmac
 import logging
 import os
 import time
@@ -39,6 +40,9 @@ AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 PRESIGN_EXPIRY = int(os.getenv("PRESIGN_EXPIRY", "300"))  # seconds
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "/app/uploads"))
 STAFF_PASSWORD = os.getenv("STAFF_PASSWORD", "")
+INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
+MCP_STUDENT_TOKEN = os.getenv("MCP_STUDENT_TOKEN", "").strip()
+MCP_STAFF_TOKEN = os.getenv("MCP_STAFF_TOKEN", "").strip()
 
 app = Flask(__name__)
 if not os.getenv("SECRET_KEY"):
@@ -72,9 +76,11 @@ CREATE TABLE IF NOT EXISTS items (
     contact     VARCHAR(120) NOT NULL,
     photo_key   TEXT,
     claimed_by  VARCHAR(120),
+    owner_id    VARCHAR(64)  NOT NULL DEFAULT 'public',
     created_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
+ALTER TABLE items ADD COLUMN IF NOT EXISTS owner_id VARCHAR(64) NOT NULL DEFAULT 'public';
 CREATE INDEX IF NOT EXISTS idx_items_status ON items (status);
 """
 
@@ -203,6 +209,43 @@ def get_item(item_id):
         return cur.fetchone()
 
 
+def _internal_actor(require_secret=False):
+    """Extract authenticated internal caller identity passed by the MCP server."""
+    if require_secret and INTERNAL_API_SECRET:
+        presented = request.headers.get("X-Internal-Secret", "")
+        if not hmac.compare_digest(presented, INTERNAL_API_SECRET):
+            abort(401)
+    user = (request.headers.get("X-Actor-User") or "public").strip()[:64]
+    role = (request.headers.get("X-Actor-Role") or "public").strip()[:20]
+    if INTERNAL_API_SECRET and request.headers.get("X-Internal-Secret"):
+        if not hmac.compare_digest(request.headers.get("X-Internal-Secret", ""), INTERNAL_API_SECRET):
+            return {"user": "public", "role": "public"}
+    return {"user": user, "role": role}
+
+
+def _serialize_item(row, actor):
+    """Serialize item row, masking private contact info unless caller is owner or staff."""
+    can_see_contact = (
+        bool(session.get("staff"))
+        or actor["role"] == "staff"
+        or (actor["user"] != "public" and row.get("owner_id") == actor["user"])
+    )
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "category": row["category"],
+        "building": row["building"],
+        "status": row["status"],
+        "description": row["description"],
+        "contact": row["contact"] if can_see_contact else "[redacted - owner/staff only]",
+        "claimed_by": row["claimed_by"],
+        "owner_id": row.get("owner_id", "public"),
+        "created_at": row["created_at"].isoformat(),
+        "updated_at": row["updated_at"].isoformat(),
+        "photo_url": photo_url(row["photo_key"]),
+    }
+
+
 # --------------------------------------------------------------------------- routes
 @app.get("/")
 def index():
@@ -237,10 +280,10 @@ def report():
             return render_template("report.html", form=f), 400
         with db_cursor() as cur:
             cur.execute(
-                """INSERT INTO items (title, category, building, status, description, contact, photo_key)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                """INSERT INTO items (title, category, building, status, description, contact, photo_key, owner_id)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                 (title[:120], category, building, status, f.get("description", "").strip(),
-                 contact[:120], key))
+                 contact[:120], key, "web-user"))
             item_id = cur.fetchone()["id"]
         log.info("item %s created (%s)", item_id, status)
         flash("Report saved.", "ok")
@@ -290,13 +333,101 @@ def logout():
     return redirect(url_for("index"))
 
 
+@app.route("/assistant", methods=["GET", "POST"])
+def assistant():
+    prompt_text = ""
+    result = None
+    error = None
+    role_label = "staff" if session.get("staff") else "student"
+    if request.method == "POST":
+        prompt_text = request.form.get("prompt", "").strip()
+        if not prompt_text:
+            error = "Enter a task for the AI assistant."
+        else:
+            token = MCP_STAFF_TOKEN if session.get("staff") else MCP_STUDENT_TOKEN
+            try:
+                from agent import run_agent
+                result = run_agent(prompt_text, token)
+            except Exception as exc:  # noqa: BLE001
+                log.exception("assistant error")
+                error = str(exc)
+    return render_template("assistant.html", prompt_text=prompt_text, result=result,
+                           error=error, role_label=role_label)
+
+
+# --------------------------------------------------------------------------- JSON API (used by MCP server)
 @app.get("/api/items")
 def api_items():
+    actor = _internal_actor(require_secret=False)
     args = {k: request.args.get(k, "").strip() for k in ("q", "category", "building", "status")}
     rows = search_items(**args)
-    return jsonify([{**r, "created_at": r["created_at"].isoformat(),
-                     "updated_at": r["updated_at"].isoformat(),
-                     "photo_url": photo_url(r["photo_key"])} for r in rows])
+    return jsonify([_serialize_item(r, actor) for r in rows])
+
+
+@app.get("/api/items/<int:item_id>")
+def api_item_detail(item_id):
+    actor = _internal_actor(require_secret=False)
+    row = get_item(item_id)
+    if not row:
+        return jsonify({"error": "Item not found"}), 404
+    return jsonify(_serialize_item(row, actor))
+
+
+@app.post("/api/items")
+def api_create_item():
+    actor = _internal_actor(require_secret=True)
+    data = request.get_json(silent=True) or {}
+    title = str(data.get("title", "")).strip()
+    contact = str(data.get("contact", "")).strip()
+    category = str(data.get("category", "")).strip()
+    building = str(data.get("building", "")).strip()
+    status = str(data.get("status", "")).strip()
+    description = str(data.get("description", "")).strip()
+
+    if len(title) < 3 or len(contact) < 3:
+        return jsonify({"error": "title and contact must be at least 3 characters"}), 400
+    if category not in CATEGORIES or building not in BUILDINGS or status not in ("lost", "found"):
+        return jsonify({"error": "Invalid category, building, or status"}), 400
+
+    with db_cursor() as cur:
+        cur.execute(
+            """INSERT INTO items (title, category, building, status, description, contact, owner_id)
+               VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+            (title[:120], category, building, status, description[:1000], contact[:120], actor["user"]),
+        )
+        created = cur.fetchone()
+    log.info("api item %s created by %s", created["id"], actor["user"])
+    return jsonify(_serialize_item(created, actor)), 201
+
+
+@app.patch("/api/items/<int:item_id>/status")
+def api_update_status(item_id):
+    actor = _internal_actor(require_secret=True)
+    data = request.get_json(silent=True) or {}
+    status = str(data.get("status", "")).strip()
+    claimed_by = str(data.get("claimed_by", "")).strip()[:120] or None
+    if status not in STATUSES:
+        return jsonify({"error": "Invalid status"}), 400
+
+    existing = get_item(item_id)
+    if not existing:
+        return jsonify({"error": "Item not found"}), 404
+
+    if actor["role"] != "staff":
+        if existing.get("owner_id") != actor["user"]:
+            return jsonify({"error": "Permission denied: you can only update your own items"}), 403
+        if status == "claimed":
+            return jsonify({"error": "Permission denied: only staff can mark items claimed"}), 403
+
+    with db_cursor() as cur:
+        cur.execute(
+            """UPDATE items SET status=%s, claimed_by=%s, updated_at=now()
+               WHERE id=%s RETURNING *""",
+            (status, claimed_by, item_id),
+        )
+        updated = cur.fetchone()
+    log.info("api item %s status -> %s by %s", item_id, status, actor["user"])
+    return jsonify(_serialize_item(updated, actor)), 200
 
 
 @app.get("/health")

@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}AI Assistant{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>AI Lost &amp; Found Assistant</h1>
+  <p class="muted">
+    Powered by an LLM tool-calling loop that discovers tools dynamically from the MCP Server
+    (active scope: <strong>{{ role_label }}</strong>).
+  </p>
+
+  <form method="post" class="stack">
+    <label for="prompt">Ask the agent to perform a multi-step task</label>
+    <textarea id="prompt" name="prompt" rows="3" required
+      placeholder="Example: Search for lost electronics in Engineering, inspect the top item's details, and if there is no black MacBook charger, report a lost Black MacBook Charger in Engineering with contact youssef@aiu.edu.eg.">{{ prompt_text }}</textarea>
+    <div class="row">
+      <button type="submit" class="primary">Run AI Agent</button>
+      <button type="button" onclick="document.getElementById('prompt').value='Search for lost electronics in Engineering, inspect the first matching item details, and if no Black MacBook Charger exists yet, report a lost Black MacBook Charger in Engineering with contact youssef@aiu.edu.eg.'">Load multi-step example</button>
+    </div>
+  </form>
+</section>
+
+{% if error %}
+<section class="card" style="border-left:4px solid #b91c1c;margin-top:1rem;">
+  <h2>Agent Error</h2>
+  <pre style="white-space:pre-wrap;">{{ error }}</pre>
+</section>
+{% endif %}
+
+{% if result %}
+<section class="card" style="margin-top:1rem;">
+  <h2>Agent Answer</h2>
+  <div style="white-space:pre-wrap;line-height:1.5;">{{ result.answer }}</div>
+</section>
+
+<section class="card" style="margin-top:1rem;">
+  <h2>MCP Tool-Calling Trace ({{ result.trace.model }})</h2>
+  <p class="muted">
+    <strong>Tools discovered from MCP server at runtime:</strong>
+    <code>{{ result.trace.discovered_tools | join(', ') }}</code>
+  </p>
+  {% if result.trace.steps %}
+    <ol>
+    {% for s in result.trace.steps %}
+      <li style="margin-bottom:0.75rem;">
+        <strong>Step {{ s.step }} &rarr; <code>{{ s.tool }}</code></strong>
+        <pre style="background:#f4f6f8;padding:0.5rem;border-radius:4px;overflow-x:auto;">Args: {{ s.arguments | tojson(indent=2) }}</pre>
+        <pre style="background:#eef2f7;padding:0.5rem;border-radius:4px;overflow-x:auto;">Result: {{ s.result }}</pre>
+      </li>
+    {% endfor %}
+    </ol>
+  {% else %}
+    <p class="muted">No tool calls were needed.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

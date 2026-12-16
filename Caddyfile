@@ -1,0 +1,13 @@
+{$MCP_DOMAIN} {
+	# Remote Streamable HTTP MCP endpoint (flush_interval -1 disables buffering for SSE/streaming)
+	handle /mcp* {
+		reverse_proxy mcp:8080 {
+			flush_interval -1
+		}
+	}
+
+	# Core Lost & Found web portal + AI Assistant UI
+	handle {
+		reverse_proxy web:8000
+	}
+}

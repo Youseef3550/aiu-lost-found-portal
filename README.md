@@ -85,3 +85,77 @@ instead of per-user accounts; database backups are EBS snapshots only.
 ## AI-assistance declaration
 Generative-AI assistance used for the initial scaffold of this repository must be declared in the final report and every team
 member must understand and be able to explain all of it (see course rules, section 11).
+
+---
+
+## 6. Project Bonus: AI Agent & Remote MCP Server
+
+This extension adds an **LLM-powered AI Agent** (`app/agent.py`, UI at `/assistant`), a **remote Streamable HTTP MCP Server** (`mcp_server/server.py`), and a **Caddy HTTPS reverse proxy** (`Caddyfile`) on port **443**, while keeping the core Lost & Found portal independent.
+
+### Architecture Summary
+- **`caddy` container (`443`, `80`):** Terminates TLS with an automatic Let's Encrypt certificate for `MCP_DOMAIN` (`<EC2-IP-with-dashes>.sslip.io`) and proxies `/mcp*` to `mcp:8080` and `/*` to `web:8000`.
+- **`mcp` container (internal only, no published ports):** Exposes `/mcp` over Streamable HTTP, authenticates every request with `Authorization: Bearer <token>`, maps each token to a user/role (`student`, `staff`, `readonly`), validates inputs, and calls `web:8000/api/items*` (never connects to PostgreSQL directly).
+- **`web` container (`/assistant`):** Runs an LLM tool-calling loop that connects to `http://mcp:8080/mcp`, discovers tools dynamically via `session.list_tools()`, and chains tool calls to complete multi-step tasks.
+
+### MCP Tools Exposed
+| Tool Name | Type | Description | Typed Input Schema | Access Scope |
+|---|---|---|---|---|
+| `search_items` | Read | Search lost & found reports by keyword, category, building, or status. | `query: str`, `category: str`, `building: str`, `status: str` | All valid tokens (contact masked unless owner/staff) |
+| `get_item_details` | Read | Fetch full details for a single item by ID. | `item_id: int (>= 1)` | All valid tokens (contact masked unless owner/staff) |
+| `report_item` | Write | Create a new lost or found item report owned by the caller. | `title: str (3..120)`, `category: Enum`, `building: Enum`, `status: "lost"\|"found"`, `contact: str (3..120)`, `description: str` | `student`, `staff` (denied for `readonly`) |
+| `update_item_status` | Write | Update an item's status (`lost`, `found`, `claimed`). | `item_id: int (>= 1)`, `status: "lost"\|"found"\|"claimed"`, `claimed_by: str` | `student` (own items, `lost`/`found` only); `staff` (any item, including `claimed`) |
+
+### Environment Variables & Token Setup
+Generate strong random tokens (never commit `.env`):
+```bash
+openssl rand -hex 24   # run once per token: INTERNAL_API_SECRET, MCP_STUDENT_TOKEN, MCP_STAFF_TOKEN, MCP_READONLY_TOKEN
+```
+Set these in `.env` (see `.env.example`):
+- `MCP_DOMAIN`: e.g. `100-27-15-91.sslip.io` (replace dots in your EC2 Public IP with dashes + `.sslip.io`).
+- `INTERNAL_API_SECRET`: shared secret between `mcp` and `web` internal APIs.
+- `MCP_STUDENT_TOKEN`, `MCP_STAFF_TOKEN`, `MCP_READONLY_TOKEN`: role-scoped Bearer tokens.
+- `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`: e.g. Groq (`https://api.groq.com/openai/v1`, `llama-3.3-70b-versatile`) or Gemini OpenAI endpoint.
+
+### Deploy on AWS EC2 (HTTPS Port 443)
+1. Open ports **443** and **80** (for Let's Encrypt HTTP-01 challenge) on your EC2 Security Group `lf-app-sg`:
+   ```bash
+   aws ec2 authorize-security-group-ingress --group-id sg-0ec81c3745a7c8b33 --protocol tcp --port 443 --cidr 0.0.0.0/0
+   aws ec2 authorize-security-group-ingress --group-id sg-0ec81c3745a7c8b33 --protocol tcp --port 80 --cidr 0.0.0.0/0
+   ```
+2. On EC2, set `MCP_DOMAIN=<EC2_PUBLIC_IP_WITH_DASHES>.sslip.io` in `.env` and start the stack:
+   ```bash
+   docker compose up -d --build
+   ```
+3. Verify HTTPS + auth rejection (`401`) and valid MCP endpoint:
+   ```bash
+   # Missing/invalid token MUST return HTTP 401
+   curl -i -X POST "https://${MCP_DOMAIN}/mcp" -H "Content-Type: application/json" -d '{}'
+   ```
+
+### Client 1: Application AI Agent
+Open `https://<MCP_DOMAIN>/assistant` (or `http://<EC2-IP>:8000/assistant`), click **Load multi-step example**, and click **Run AI Agent**. The trace panel displays the tools discovered at runtime (`search_items`, `get_item_details`, `report_item`, `update_item_status`) and each chained tool call.
+
+### Client 2: Claude (Custom Connector)
+1. In Claude settings, go to **Connectors → Add custom connector**.
+2. Name: `AIU Lost & Found`
+3. Remote MCP Server URL: `https://<MCP_DOMAIN>/mcp`
+4. Authentication / Headers: add header `Authorization` with value `Bearer <your MCP_STUDENT_TOKEN or MCP_STAFF_TOKEN>`.
+5. Enable the connector in a new chat and ask Claude to search items or report an item.
+
+### Client 3: OpenAI Codex (MCP Client)
+Export your token in your shell (never write the raw token inside `config.toml`):
+```bash
+export AIU_LOSTFOUND_MCP_TOKEN="your-mcp-token-here"
+```
+Add to `~/.codex/config.toml`:
+```toml
+[mcp_servers.aiu_lost_found]
+url = "https://your-ec2-ip-with-dashes.sslip.io/mcp"
+bearer_token_env_var = "AIU_LOSTFOUND_MCP_TOKEN"
+```
+Start Codex, run `/mcp` to confirm `aiu_lost_found` is connected and its 4 tools are listed, then ask Codex to search or report an item.
+
+### Troubleshooting Notes
+- **Caddy certificate fails:** Ensure port `80` and `443` are open in `lf-app-sg` and `MCP_DOMAIN` matches your current EC2 Public IP (`curl -s https://checkip.amazonaws.com` with dots replaced by dashes + `.sslip.io`).
+- **Claude fails to connect:** Verify URL uses `https://` on standard port `443` with `/mcp` path, and `Authorization: Bearer <token>` has no extra quotes or spaces.
+- **401 Unauthorized:** Confirm the Bearer token matches `MCP_STUDENT_TOKEN`, `MCP_STAFF_TOKEN`, or `MCP_READONLY_TOKEN` in `.env`.
