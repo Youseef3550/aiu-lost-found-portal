@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import streamable_http_client
 
 log = logging.getLogger("lostfound-agent")
 
@@ -69,7 +69,7 @@ async def _run_agent_async(user_prompt: str, mcp_token: str, max_steps: int = 6)
     trace: dict[str, Any] = {"discovered_tools": [], "steps": [], "model": LLM_MODEL}
     headers = {"Authorization": f"Bearer {mcp_token}"}
 
-    async with streamablehttp_client(MCP_INTERNAL_URL, headers=headers) as (read_stream, write_stream, _):
+    async with streamable_http_client(MCP_INTERNAL_URL, headers=headers) as (read_stream, write_stream, _):
         async with ClientSession(read_stream, write_stream) as session:
             await session.initialize()
             tools_resp = await session.list_tools()
