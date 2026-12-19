@@ -155,6 +155,15 @@ bearer_token_env_var = "AIU_LOSTFOUND_MCP_TOKEN"
 ```
 Start Codex, run `/mcp` to confirm `aiu_lost_found` is connected and its 4 tools are listed, then ask Codex to search or report an item.
 
+### Security Design Notes
+- **Only `/mcp` is a public data path.** Caddy returns `404` for `/api*`; the JSON API is reachable only on the internal Compose network by the `mcp` container.
+- **Actor headers are trusted only with the internal secret.** `web` accepts `X-Actor-User` / `X-Actor-Role` only when `X-Internal-Secret` matches `INTERNAL_API_SECRET`; otherwise the caller is `public` (contacts redacted) and write endpoints return `401`. `INTERNAL_API_SECRET` is required by `compose.yaml`.
+- **Port 8000:** kept for the core project tests (T1/T6a). For the bonus deployment, remove the `8000` inbound rule from `lf-app-sg` so only `443`/`80` (+ SSH from your `/32`) are open:
+  ```bash
+  aws ec2 revoke-security-group-ingress --group-id sg-0ec81c3745a7c8b33 --protocol tcp --port 8000 --cidr 0.0.0.0/0
+  ```
+- **Known limitation (per-user scope):** each MCP token maps to one identity (`student-user`, `staff-security`, `demo-reader`). External clients (Claude, Codex) should each get their own token. The in-app `/assistant` uses the student token for all non-staff visitors (the core portal has no student login), so those visitors share the `student-user` identity; staff sessions use the staff token. A production version would issue a token per logged-in user.
+
 ### Troubleshooting Notes
 - **Caddy certificate fails:** Ensure port `80` and `443` are open in `lf-app-sg` and `MCP_DOMAIN` matches your current EC2 Public IP (`curl -s https://checkip.amazonaws.com` with dots replaced by dashes + `.sslip.io`).
 - **Claude fails to connect:** Verify URL uses `https://` on standard port `443` with `/mcp` path, and `Authorization: Bearer <token>` has no extra quotes or spaces.
