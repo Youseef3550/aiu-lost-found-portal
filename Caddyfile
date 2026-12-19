@@ -6,6 +6,13 @@
 		}
 	}
 
+	# Internal JSON API is for the MCP container only (web:8000 on the Compose network).
+	# Never expose it on the public HTTPS site, so the only external way to the data
+	# is /mcp with a valid Bearer token.
+	handle /api* {
+		respond "Not found" 404
+	}
+
 	# Core Lost & Found web portal + AI Assistant UI
 	handle {
 		reverse_proxy web:8000

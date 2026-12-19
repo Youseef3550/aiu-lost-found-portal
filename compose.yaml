@@ -41,7 +41,7 @@ services:
       AWS_REGION: ${AWS_REGION:-us-east-1}
       PRESIGN_EXPIRY: ${PRESIGN_EXPIRY:-300}
       # Bonus: AI Agent + Internal API security
-      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-}
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?set INTERNAL_API_SECRET in .env (openssl rand -hex 24)}
       MCP_INTERNAL_URL: http://mcp:8080/mcp
       MCP_STUDENT_TOKEN: ${MCP_STUDENT_TOKEN:-}
       MCP_STAFF_TOKEN: ${MCP_STAFF_TOKEN:-}
@@ -62,7 +62,7 @@ services:
       - web
     environment:
       APP_BASE_URL: http://web:8000
-      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-}
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?set INTERNAL_API_SECRET in .env (openssl rand -hex 24)}
       MCP_STUDENT_TOKEN: ${MCP_STUDENT_TOKEN:-}
       MCP_STAFF_TOKEN: ${MCP_STAFF_TOKEN:-}
       MCP_READONLY_TOKEN: ${MCP_READONLY_TOKEN:-}

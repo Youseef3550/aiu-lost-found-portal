@@ -210,16 +210,27 @@ def get_item(item_id):
 
 
 def _internal_actor(require_secret=False):
-    """Extract authenticated internal caller identity passed by the MCP server."""
-    if require_secret and INTERNAL_API_SECRET:
-        presented = request.headers.get("X-Internal-Secret", "")
-        if not hmac.compare_digest(presented, INTERNAL_API_SECRET):
-            abort(401)
+    """Extract authenticated internal caller identity passed by the MCP server.
+
+    The X-Actor-User / X-Actor-Role headers are trusted ONLY when the request also
+    carries the correct X-Internal-Secret (i.e. it came from the MCP container).
+    Any other caller (browser, curl from the internet) is treated as "public",
+    so spoofing "X-Actor-Role: staff" no longer reveals contacts or grants writes.
+    Write endpoints (require_secret=True) reject untrusted callers with 401, and
+    fail closed if INTERNAL_API_SECRET is not configured at all.
+    """
+    presented = request.headers.get("X-Internal-Secret", "").encode("utf-8")
+    trusted = bool(INTERNAL_API_SECRET) and hmac.compare_digest(
+        presented, INTERNAL_API_SECRET.encode("utf-8"))
+    if require_secret and not trusted:
+        log.warning("internal api rejected: missing/invalid X-Internal-Secret path=%s", request.path)
+        abort(401)
+    if not trusted:
+        return {"user": "public", "role": "public"}
     user = (request.headers.get("X-Actor-User") or "public").strip()[:64]
     role = (request.headers.get("X-Actor-Role") or "public").strip()[:20]
-    if INTERNAL_API_SECRET and request.headers.get("X-Internal-Secret"):
-        if not hmac.compare_digest(request.headers.get("X-Internal-Secret", ""), INTERNAL_API_SECRET):
-            return {"user": "public", "role": "public"}
+    if role not in ("student", "staff", "readonly"):
+        role = "public"
     return {"user": user, "role": role}
 
 

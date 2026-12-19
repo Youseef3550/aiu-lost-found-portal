@@ -25,6 +25,8 @@ log = logging.getLogger("lostfound-mcp")
 
 APP_BASE_URL = os.getenv("APP_BASE_URL", "http://web:8000").rstrip("/")
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
+if not INTERNAL_API_SECRET:
+    log.warning("INTERNAL_API_SECRET is not set: the web API will treat MCP calls as public and reject writes.")
 
 CATEGORIES = (
     "ID card", "Keys", "Electronics", "Charger / cable",

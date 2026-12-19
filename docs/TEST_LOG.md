@@ -17,3 +17,16 @@ Recorded on **10 Dec 2026** against live AWS Learner Lab deployment (`Account: 9
 | T6e | IAM denied | On EC2 (`LabRole`): `aws iam create-user --user-name test-denied` | AccessDenied | `AccessDenied` for `arn:aws:sts::916561691816:assumed-role/LabRole/i-0af99c45a8134e6b6` | PASS | 2026-12-10 | `evidence/t6de-iam-checks.png` | 
 | T7 | Automation | `./scripts/aws-ops.sh all` & `./scripts/measure-image.sh` | Tables for instance, volumes, snapshots, bucket; image size & build time | `aws-ops.sh` output all resource tables; `lf-optimized` = `263MB` (43.0 s) vs `lf-naive` = `1.74GB` (122.9 s), `uid=10001(app)` | PASS | 2026-12-10 | `evidence/t7-ops-and-image.png` | 
 | T8 | Operational failure | `docker compose stop db` -> `curl -i http://localhost:8000/health` -> `docker compose start db && sleep 6 && curl -i http://localhost:8000/health` | 503 degraded, then 200 ok without losing data | Returned HTTP 503 `{"db":"down","status":"degraded"}`, then recovered to HTTP 200 `{"db":"up","photos":"s3","status":"ok"}` in \~6s | PASS | 2026-12-10 | `evidence/t8-db-recovery.png` | 
+
+## Bonus tests (AI Agent & MCP) — fill in on demo day
+
+| ID | Goal | Steps / command | Expected | Actual | P/F | Date | Evidence |
+| ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- |
+| B1 | Missing token rejected | `curl -i -X POST https://$MCP_DOMAIN/mcp -H "Content-Type: application/json" -d '{}'` | HTTP 401 `unauthorized` | | | | |
+| B2 | Invalid token rejected | Same with `-H "Authorization: Bearer wrong"` | HTTP 401 `Invalid bearer token` | | | | |
+| B3 | Internal API not public | `curl -i https://$MCP_DOMAIN/api/items -H "X-Actor-Role: staff"` | HTTP 404 (blocked by Caddy) | | | | |
+| B4 | Spoofed actor ignored | `curl -s http://localhost:8000/api/items -H "X-Actor-Role: staff"` on EC2 | contacts show `[redacted - owner/staff only]` | | | | |
+| B5 | Read-only token cannot write | Codex/Claude with `MCP_READONLY_TOKEN` calls `report_item` | `Permission denied: your token is read-only.` | | | | |
+| B6 | App agent multi-step task | `/assistant` → multi-step example | trace shows discovered tools + ≥2 chained calls | | | | |
+| B7 | Claude custom connector | Claude chat uses `search_items` / `report_item` | tool call succeeds | | | | |
+| B8 | Codex MCP client | `codex` → `/mcp` lists 4 tools; ask to search | tool call succeeds | | | | |
